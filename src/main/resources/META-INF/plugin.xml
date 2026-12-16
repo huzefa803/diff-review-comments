@@ -1,0 +1,47 @@
+<idea-plugin>
+    <id>dev.review.diffcomments</id>
+    <name>Diff Review Comments</name>
+    <vendor url="https://github.com/huzefa803/diff-review-comments">Huzefa Tahir</vendor>
+    <description><![CDATA[
+<p>Leave review comments on code in the diff viewer or the editor, and let an AI coding agent such as
+Claude Code address them through the IDE's built-in MCP server.</p>
+<h3>Features</h3>
+<ul>
+  <li>Hover a line and click the <b>+</b> in the gutter (or right-click &rarr; <i>Add Review Comment&hellip;</i>,
+      <code>Ctrl+Alt+Shift+C</code>) to comment on a line or a selection, in diffs and in normal editors.</li>
+  <li>Comments appear as threads under the code, GitHub style: reply inline, resolve, dismiss, reopen or delete.</li>
+  <li>Threads follow the code when it moves, matched by the commented code and the lines around it.</li>
+  <li>The <b>Review Comments</b> tool window lists the comments of the current git worktree; click one to jump to it.</li>
+  <li>MCP tools <code>list_review_comments</code>, <code>reply_to_review_comment</code>,
+      <code>resolve_review_comment</code> and <code>dismiss_review_comment</code> let an agent read the comments,
+      fix the code and reply. Replies show up in the IDE.</li>
+</ul>
+<h3>Privacy</h3>
+<p>Comments are stored only on your machine, in the IDE's configuration folder. The plugin sends no data anywhere;
+MCP tools are reachable only by clients you connect to the IDE's MCP server.</p>
+<p>The MCP tools need the bundled <i>MCP Server</i> plugin; the rest works without it.</p>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends optional="true" config-file="review-mcp.xml">com.intellij.mcpServer</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <diff.DiffExtension implementation="dev.review.diffcomments.ReviewDiffExtension"/>
+        <editorFactoryListener implementation="dev.review.diffcomments.FileEditorComments"/>
+        <toolWindow id="Review Comments" anchor="left" secondary="false"
+                    icon="AllIcons.General.Balloon"
+                    factoryClass="dev.review.diffcomments.ReviewCommentsToolWindowFactory"/>
+    </extensions>
+
+    <actions>
+        <action id="DiffReview.AddComment"
+                class="dev.review.diffcomments.AddReviewCommentAction"
+                text="Add Review Comment…"
+                description="Comment on the selected lines for Claude Code to address"
+                icon="AllIcons.General.Balloon">
+            <add-to-group group-id="Diff.EditorPopupMenu" anchor="first"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="first"/>
+            <keyboard-shortcut keymap="$default" first-keystroke="control alt shift C"/>
+        </action>
+    </actions>
+</idea-plugin>
