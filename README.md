@@ -28,7 +28,11 @@ and replies, and the replies appear under each comment in the IDE.
   code, so they follow edits). Right-click to Resolve / Reopen / Dismiss
   / Reply / Delete. The eye icon shows resolved and dismissed ones; the gear menu removes comments
   for worktrees that no longer exist.
-- **Claude Code skill** (`claude/skills/review-resolve/SKILL.md`): the workflow that uses the tools.
+- **Claude Code skills** (`claude/skills/`):
+  - `diff-review-comments`: `/diff-review-comments [worktree_name]` watches one worktree and answers
+    new comments as they arrive (fix + resolve, reply, or ask). It keeps watching (the monitor
+    restarts itself) until `/diff-review-comments stop`.
+  - `review-resolve`: a one-off pass over the open comments.
 
 ## Install
 
@@ -42,8 +46,8 @@ and replies, and the replies appear under each comment in the IDE.
   same page use *Auto-Configure* for Claude Code (or copy the `claude mcp add …` command it
   shows). Restart Claude Code and check `/mcp` lists the `*_review_comment*` tools. The IDE
   must be running with the project open.
-- Install the skill for all projects:
-  `cp -R claude/skills/review-resolve ~/.claude/skills/`
+- Install the skills for all projects:
+  `cp -R claude/skills/diff-review-comments claude/skills/review-resolve ~/.claude/skills/`
 
 The build uses the IDE installed at `/Applications/IntelliJ IDEA CE.app` (`localIdePath` in
 `gradle.properties`). Remove that line to download IntelliJ IDEA 2026.3 instead.
