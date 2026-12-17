@@ -7,7 +7,10 @@ and replies, and the replies appear under each comment in the IDE.
 
 - **Comment threads** show under the commented lines in diffs and in the file editor, GitHub style:
   status and Resolve / Dismiss / Reopen / Delete links, the conversation (selectable, Cmd+C copies),
-  and a reply box (Enter sends, Shift+Enter adds a line). Resolved threads collapse; click *Show*.
+  and a reply box (Enter sends, Shift+Enter adds a line). Resolved threads collapse; click *Show*. Long threads show the comment and its last two
+  replies, with *Show N earlier replies* to expand the rest.
+  File mentions such as `src/Foo.kt:42` are links: click to open that file and line from the
+  comment's worktree.
 - **IntelliJ plugin** (`src/`): hover a line in a diff or a normal file editor and click the **+** in the gutter (or
   right-click → *Add Review Comment…*, `Ctrl+Alt+Shift+C`). An inline box opens under the line:
   Enter submits, Shift+Enter adds a new line, Esc cancels. The box (and the reply box) grows to show
@@ -37,7 +40,7 @@ and replies, and the replies appear under each comment in the IDE.
 ## Install
 
 ```bash
-./gradlew buildPlugin          # → build/distributions/diff-review-comments-0.6.0.zip
+./gradlew buildPlugin          # → build/distributions/diff-review-comments-0.7.0.zip
 ```
 
 - In IntelliJ: *Settings → Plugins → ⚙ → Install Plugin from Disk…*, pick the zip, restart.

@@ -44,6 +44,8 @@ class EditorCommentPresenter(
     private val store = service<ReviewCommentStore>()
     private val cards = linkedMapOf<String, CommentThreadCard>()
     private val expandedIds = mutableSetOf<String>()
+    /** Threads showing all their messages, not just the last few. */
+    private val fullHistoryIds = mutableSetOf<String>()
     private val highlighters = mutableListOf<RangeHighlighter>()
     private var hover: RangeHighlighter? = null
     private var hoverLine = -1
@@ -178,14 +180,24 @@ class EditorCommentPresenter(
             val expanded = c.status == STATUS_OPEN || c.id in expandedIds
             val old = cards[c.id]
             // Unchanged threads keep their component, so selection, focus and a half-typed reply survive.
-            if (old != null && old.comment == c && old.currentLine() == end && old.expanded == expanded) continue
+            val fullHistory = c.id in fullHistoryIds
+            if (old != null && old.comment == c && old.currentLine() == end && old.expanded == expanded &&
+                old.fullHistory == fullHistory
+            ) continue
             val draft = old?.replyField?.text.orEmpty()
             val hadFocus = old?.hasReplyFocus() == true
             old?.let { Disposer.dispose(it) }
-            val card = CommentThreadCard(project, editor, c, end, expanded, draft) { value ->
+            // Rebuild after the click handler returns: it belongs to the card being replaced.
+            fun rebuildLater() = ApplicationManager.getApplication().invokeLater({ refresh() }, { editor.isDisposed })
+            val card = CommentThreadCard(
+                project, editor, c, end, expanded, draft, fullHistory,
+                onFullHistoryChanged = { value ->
+                    if (value) fullHistoryIds += c.id else fullHistoryIds -= c.id
+                    rebuildLater()
+                },
+            ) { value ->
                 if (value) expandedIds += c.id else expandedIds -= c.id
-                // Rebuild after the click handler returns: it belongs to the card being replaced.
-                ApplicationManager.getApplication().invokeLater({ refresh() }, { editor.isDisposed })
+                rebuildLater()
             }
             card.show(this)
             cards[c.id] = card

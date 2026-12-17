@@ -277,6 +277,18 @@ class ReviewFlowTest : HeavyPlatformTestCase() {
             assertEquals(listOf("Handle null here", "Added a check at `src/Foo.kt:2`."), card.messageAreas.map { it.text })
             assertTrue(card.messageAreas.none { it.isEditable })
 
+            // `src/Foo.kt:2` in Claude's reply is a link; clicking it opens the file at line 2.
+            val link = card.links(1).single()
+            assertEquals(source, link.file)
+            assertEquals(2, link.line)
+            assertEquals(link, card.linkAt(card.messageAreas[1], card.messageAreas[1].text.indexOf("Foo")))
+            assertNull(card.linkAt(card.messageAreas[1], 0))
+            assertTrue(card.links(0).isEmpty())
+            card.openLink(link)
+            val opened = FileEditorManager.getInstance(project).selectedTextEditor!!
+            assertEquals(source.toString(), Worktrees.norm(Path.of(opened.virtualFile!!.path)).toString())
+            assertEquals(1, opened.caretModel.logicalPosition.line)
+
             // Copy acts on the selected message text, not on the editor underneath.
             val area = card.messageAreas[1]
             area.select(0, 13)
@@ -294,17 +306,37 @@ class ReviewFlowTest : HeavyPlatformTestCase() {
             val rebuilt = presenter.card(c.id)!!
             assertNotSame(card, rebuilt)
             assertEquals("draft", rebuilt.replyField.text)
+            // The comment plus two replies: everything shows, no fold link.
             assertEquals(3, rebuilt.messageAreas.size)
+            assertNull(rebuilt.historyToggle)
 
             // Replying adds a user reply and keeps the thread open; empty replies do nothing.
-            rebuilt.replyField.text = "  thanks  "
-            rebuilt.submitReply()
+            presenter.card(c.id)!!.also { it.replyField.text = "  thanks  " }.submitReply()
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
             val after = store.find(c.id)!!
             assertEquals(STATUS_OPEN, after.status)
             assertEquals("user" to "thanks", after.safeReplies.last().let { it.author to it.body })
             presenter.card(c.id)!!.also { it.replyField.text = "   " }.submitReply()
             assertEquals(3, store.find(c.id)!!.safeReplies.size)
+
+            // A third reply folds the oldest reply; the original comment always stays visible.
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            val folded = presenter.card(c.id)!!
+            assertEquals(listOf("Handle null here", "One more thing.", "thanks"), folded.messageAreas.map { it.text })
+            assertEquals(1, folded.hiddenCount)
+            assertEquals("Show 1 earlier reply", folded.historyToggle!!.text)
+            folded.replyField.text = "draft"
+            folded.historyToggle!!.doClick()
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            val full = presenter.card(c.id)!!
+            assertTrue(full.fullHistory)
+            assertEquals(4, full.messageAreas.size)
+            assertEquals("draft", full.replyField.text)
+            assertEquals("Hide 1 earlier reply", full.historyToggle!!.text)
+            full.historyToggle!!.doClick()
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            assertEquals(3, presenter.card(c.id)!!.messageAreas.size)
+            presenter.card(c.id)!!.replyField.text = ""
 
             // Resolved threads collapse to a one-line summary with no reply box; focusing reply expands them.
             store.setStatus(c.id, STATUS_RESOLVED)
@@ -315,7 +347,8 @@ class ReviewFlowTest : HeavyPlatformTestCase() {
             presenter.focusReply(c.id)
             val expanded = presenter.card(c.id)!!
             assertTrue(expanded.expanded)
-            assertEquals(4, expanded.messageAreas.size)
+            assertEquals(3, expanded.messageAreas.size) // comment + last two of three replies
+            assertEquals(1, expanded.hiddenCount)
 
             // Unchanged threads keep their component across refreshes.
             store.add(ReviewTarget(wt, "src/Foo.kt", SIDE_NEW), 1, 1, "other", "line1")
@@ -373,6 +406,25 @@ class ReviewFlowTest : HeavyPlatformTestCase() {
         renderer.getListCellRendererComponent(com.intellij.ui.components.JBList<ReviewComment>(), store.find(c.id)!!, 0, false, false)
         assertEquals("Handle null here …", renderer.bodyLine.getCharSequence(false).toString())
         assertEquals("src/Foo.kt:2-3  (old side)  ·  1 reply, last from claude", renderer.locationLine.getCharSequence(false).toString())
+    }
+
+    /** File mentions become links only for files that exist inside the comment's worktree. */
+    fun testFileMentions() {
+        val root = base.toString()
+        Files.writeString(base.resolve("Dockerfile"), "FROM x\n")
+        fun found(text: String) = FileMentions.find(text, root).map { text.substring(it.start, it.end) to it.line }
+
+        assertEquals(listOf("src/Foo.kt:42" to 42), found("Fixed in `src/Foo.kt:42`."))
+        assertEquals(listOf("src/Foo.kt:3-4" to 3), found("see src/Foo.kt:3-4, then"))
+        assertEquals(3 to 4, FileMentions.find("src/Foo.kt:3-4", root).single().let { it.line to it.endLine })
+        assertEquals(listOf("src/Foo.kt#L7" to 7), found("src/Foo.kt#L7"))
+        assertEquals(listOf("src/Foo.kt" to null), found("Look at src/Foo.kt."))
+        assertEquals(listOf("$source:2" to 2), found("Absolute: $source:2"))
+        assertEquals(listOf("./src/Foo.kt" to null), found("./src/Foo.kt"))
+        // Missing files, directories, plain words and paths outside the worktree stay plain text.
+        assertEquals(emptyList<Pair<String, Int?>>(), found("src/Missing.kt:1 e.g. src/ ../outside.kt /etc/hosts Dockerfile.bak"))
+        assertEquals(emptyList<Pair<String, Int?>>(), found("src"))
+        assertEquals(listOf("src/Foo.kt:1" to 1, "src/Foo.kt:2" to 2), found("src/Foo.kt:1 and src/Foo.kt:2"))
     }
 
     fun testCommentLocator() {

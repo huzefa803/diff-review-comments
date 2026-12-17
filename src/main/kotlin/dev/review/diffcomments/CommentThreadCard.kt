@@ -25,7 +25,6 @@ import com.intellij.ui.EditorTextField
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
-import com.intellij.ui.components.JBTextArea
 import com.intellij.util.text.DateFormatUtil
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -40,6 +39,12 @@ import javax.swing.BoxLayout
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.KeyStroke
+import javax.swing.JTextPane
+import javax.swing.text.SimpleAttributeSet
+import javax.swing.text.StyleConstants
+import java.awt.Cursor
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 
 /**
  * A GitHub-style review thread embedded in the editor under the commented lines: header with status and actions,
@@ -55,13 +60,29 @@ class CommentThreadCard(
     /** Whether the whole thread and reply box are shown. Toggling asks the presenter to rebuild the card. */
     val expanded: Boolean,
     draft: String,
+    /** Whether all messages are shown; otherwise the comment and its last [VISIBLE_REPLIES] replies, with a link for the rest. */
+    val fullHistory: Boolean = false,
+    private val onFullHistoryChanged: (Boolean) -> Unit = {},
     private val onExpandedChanged: (Boolean) -> Unit,
 ) : Disposable {
     private val store = service<ReviewCommentStore>()
     private var inlay: Inlay<*>? = null
 
-    /** Message bodies, in order: the comment, then each reply. Read-only and selectable. */
-    val messageAreas = mutableListOf<JBTextArea>()
+    /** Message bodies, in order: the comment, then each reply shown. Read-only and selectable. */
+    val messageAreas = mutableListOf<JTextPane>()
+
+    /** File mentions (`path:line`) found in each message area, which are drawn as links. */
+    private val mentions = mutableMapOf<JTextPane, List<FileMentions.Mention>>()
+
+    /** The file links in message [index] of [messageAreas]. */
+    fun links(index: Int): List<FileMentions.Mention> = mentions[messageAreas[index]].orEmpty()
+
+    /** The file link at character [offset] of [area], if any. */
+    fun linkAt(area: JTextPane, offset: Int): FileMentions.Mention? =
+        mentions[area]?.firstOrNull { offset >= it.start && offset < it.end }
+
+    /** Opens a file link in this window, at its line. */
+    fun openLink(mention: FileMentions.Mention) = FileMentions.open(project, mention)
 
     val replyField = EditorTextField(draft, project, FileTypes.PLAIN_TEXT).apply {
         setOneLineMode(false)
@@ -81,6 +102,10 @@ class CommentThreadCard(
 
     private var cardPanel: JPanel? = null
     private var wrapper: JPanel? = null
+
+    /** The "Show / Hide earlier messages" link, if the thread is long enough to have one. */
+    var historyToggle: javax.swing.AbstractButton? = null
+        private set
 
     val component: JComponent = build()
 
@@ -113,6 +138,12 @@ class CommentThreadCard(
 
     private fun setExpanded(value: Boolean) = onExpandedChanged(value)
 
+    /** Replies hidden behind the "Show earlier replies" link (the original comment is always shown). */
+    val hiddenCount: Int
+        get() = if (fullHistory) 0 else (comment.safeReplies.size - VISIBLE_REPLIES).coerceAtLeast(0)
+
+
+
     private fun build(): JComponent {
         val open = comment.status == STATUS_OPEN
         val body = JPanel().apply {
@@ -125,8 +156,20 @@ class CommentThreadCard(
             body.add(message(comment.body.lineSequence().first(), muted = true))
         } else {
             body.add(gap(6))
+            // The original comment always shows; of the replies, only the last few unless expanded.
+            val replies = comment.safeReplies
+            val shownReplies = if (fullHistory) replies else replies.takeLast(VISIBLE_REPLIES)
             body.add(messageBlock("You", comment.createdAt, comment.body, AllIcons.General.User))
-            for (r in comment.safeReplies) {
+            val older = replies.size - VISIBLE_REPLIES
+            if (older > 0) {
+                body.add(gap(8))
+                val label = "${if (fullHistory) "Hide" else "Show"} $older earlier ${if (older == 1) "reply" else "replies"}"
+                body.add(row(link(label) { onFullHistoryChanged(!fullHistory) }.apply {
+                    setIcon(if (fullHistory) AllIcons.General.ArrowUp else AllIcons.General.ArrowDown, false)
+                    historyToggle = this
+                }, null))
+            }
+            for (r in shownReplies) {
                 body.add(gap(8))
                 body.add(separator())
                 body.add(gap(8))
@@ -211,21 +254,54 @@ class CommentThreadCard(
         return panel
     }
 
-    /** Read-only, wrapped, selectable text. Copy and Select All act on it, not on the editor underneath. */
+    /**
+     * Read-only, wrapped, selectable text. Copy and Select All act on it, not on the editor underneath.
+     * File mentions inside the comment's worktree (`src/Foo.kt:42`) are links that open the file at that line.
+     */
     private fun message(text: String, muted: Boolean): JComponent {
-        val area = JBTextArea(text).apply {
+        val area = object : JTextPane() {
+            // Wrap to the card's width instead of growing sideways.
+            override fun getScrollableTracksViewportWidth() = true
+        }.apply {
             isEditable = false
-            lineWrap = true
-            wrapStyleWord = true
             isOpaque = false
             border = JBUI.Borders.empty()
+            margin = JBUI.emptyInsets()
             font = JBUI.Fonts.label()
             foreground = if (muted) UIUtil.getContextHelpForeground() else UIUtil.getLabelForeground()
-            // Wrapped text needs a width to report its height.
-            setSize(textWidth, Short.MAX_VALUE.toInt())
-            preferredSize = Dimension(textWidth, preferredSize.height)
+            this.text = text
             alignmentX = JComponent.LEFT_ALIGNMENT
         }
+        val found = FileMentions.find(text, comment.worktree)
+        if (found.isNotEmpty()) {
+            val linkStyle = SimpleAttributeSet().apply {
+                StyleConstants.setForeground(this, JBUI.CurrentTheme.Link.Foreground.ENABLED)
+                StyleConstants.setUnderline(this, true)
+            }
+            found.forEach { area.styledDocument.setCharacterAttributes(it.start, it.end - it.start, linkStyle, false) }
+            mentions[area] = found
+            val mouse = object : MouseAdapter() {
+                private fun linkUnder(e: MouseEvent) = linkAt(area, area.viewToModel2D(e.point))
+
+                override fun mouseMoved(e: MouseEvent) {
+                    val link = linkUnder(e)
+                    area.cursor = Cursor.getPredefinedCursor(if (link != null) Cursor.HAND_CURSOR else Cursor.TEXT_CURSOR)
+                    area.toolTipText = link?.let { "Open ${Worktrees.relative(Worktree(comment.worktree, null, null), it.file)}" +
+                        (it.line?.let { l -> ":$l" } ?: "") }
+                }
+
+                override fun mouseClicked(e: MouseEvent) {
+                    // A click opens the link; dragging to select text doesn't.
+                    if (e.button != MouseEvent.BUTTON1 || area.selectionStart != area.selectionEnd) return
+                    linkUnder(e)?.let(::openLink)
+                }
+            }
+            area.addMouseListener(mouse)
+            area.addMouseMotionListener(mouse)
+        }
+        // Wrapped text needs a width to report its height.
+        area.setSize(textWidth, Short.MAX_VALUE.toInt())
+        area.preferredSize = Dimension(textWidth, area.preferredSize.height)
         local(area, keymap(IdeActions.ACTION_COPY)) {
             area.selectedText?.takeIf { it.isNotEmpty() }?.let { CopyPasteManager.getInstance().setContents(StringSelection(it)) }
         }
@@ -300,6 +376,8 @@ class CommentThreadCard(
 
     companion object {
         private const val PAD = 12
+        /** Latest replies shown under the original comment; older ones fold behind a link. */
+        const val VISIBLE_REPLIES = 2
         private val CARD_BG = JBColor(Color(0xF6F8FA), Color(0x2B2D30))
 
         fun statusColor(status: String): Color = when (status) {

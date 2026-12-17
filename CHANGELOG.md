@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0]
+### Added
+- File mentions in comments and replies (`src/Foo.kt:42`, `src/Foo.kt:42-50`, `src/Foo.kt#L42`, `src/Foo.kt`) are links that open the file at that line, in the comment's worktree.
+
+### Changed
+- Long threads show the original comment and the last two replies; *Show N earlier replies* expands the rest and *Hide* folds them again.
+
 ## [0.6.0]
 ### Added
 - Comment from normal file editors too: hover a line and click the gutter **+**, or use *Add Review Comment…*.
