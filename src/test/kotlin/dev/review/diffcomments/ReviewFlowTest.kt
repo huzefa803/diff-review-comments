@@ -15,15 +15,20 @@ import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.components.service
+import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.UserDataHolderBase
+import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.testFramework.HeavyPlatformTestCase
+import com.intellij.testFramework.IndexingTestUtil
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.TestActionEvent
 import dev.review.diffcomments.mcp.ReviewTools
 import java.nio.file.Files
@@ -232,6 +237,16 @@ class ReviewFlowTest : HeavyPlatformTestCase() {
         assertEquals(source.toString(), Worktrees.norm(Path.of(editor.virtualFile!!.path)).toString())
         assertEquals(3, editor.caretModel.logicalPosition.line)
 
+        // An editor already open when the plugin is installed or updated without a restart: the startup
+        // activity attaches to it, and running it again changes nothing.
+        Disposer.dispose(editor.getUserData(EditorCommentPresenter.PRESENTER)!!)
+        assertNull(editor.getUserData(EditorCommentPresenter.PRESENTER))
+        fun attachOpen() = EditorFactory.getInstance().allEditors.filter { it.project === project }.forEach(FileEditorComments::attach)
+        attachOpen()
+        val attached = editor.getUserData(EditorCommentPresenter.PRESENTER)!!
+        attachOpen()
+        assertSame(attached, editor.getUserData(EditorCommentPresenter.PRESENTER))
+
         // The opened file shows its comments inline, at the moved code, and can take new comments too.
         val presenter = editor.getUserData(EditorCommentPresenter.PRESENTER)!!
         assertTrue(presenter.fileMode)
@@ -425,6 +440,63 @@ class ReviewFlowTest : HeavyPlatformTestCase() {
         assertEquals(emptyList<Pair<String, Int?>>(), found("src/Missing.kt:1 e.g. src/ ../outside.kt /etc/hosts Dockerfile.bak"))
         assertEquals(emptyList<Pair<String, Int?>>(), found("src"))
         assertEquals(listOf("src/Foo.kt:1" to 1, "src/Foo.kt:2" to 2), found("src/Foo.kt:1 and src/Foo.kt:2"))
+
+        // Paths written from a sub-project: found via the commented file's folders, or via the project's file index.
+        val sub = base.resolve("runtime/controller")
+        Files.createDirectories(sub.resolve("test/util"))
+        Files.createDirectories(sub.resolve("lib"))
+        val stack = Files.writeString(sub.resolve("test/util/shared-stack.ts"), "x\n")
+        Files.writeString(sub.resolve("lib/app.ts"), "x\n")
+        // A copy in a hidden folder (another worktree) must neither match nor make the lookup ambiguous.
+        Files.createDirectories(base.resolve(".claude/wt/runtime/controller/test/util"))
+        Files.writeString(base.resolve(".claude/wt/runtime/controller/test/util/shared-stack.ts"), "h\n")
+        Files.writeString(base.resolve(".claude/wt/runtime/controller/test/util/only-hidden.ts"), "h\n")
+        indexBase()
+
+        val text = "(test/util/shared-stack.ts:89-94)"
+        val viaFile = FileMentions.find(text, root, "runtime/controller/lib/app.ts").single()
+        assertEquals(Triple("test/util/shared-stack.ts:89-94", 89, 94), Triple(text.substring(viaFile.start, viaFile.end), viaFile.line, viaFile.endLine))
+        assertEquals(stack.toRealPath(), viaFile.file)
+        // Commented file elsewhere: only the index finds it, and only when given the project.
+        assertEquals(emptyList<FileMentions.Mention>(), FileMentions.find(text, root, "README.md"))
+        assertEquals(stack.toRealPath(), FileMentions.find(text, root, "README.md", project).single().file)
+        assertEquals(emptyList<FileMentions.Mention>(), FileMentions.find("test/util/only-hidden.ts", root, "README.md", project))
+        // Two sub-projects with the same path: ambiguous, so plain text (unless the commented file decides).
+        Files.createDirectories(base.resolve("other/test/util"))
+        Files.writeString(base.resolve("other/test/util/shared-stack.ts"), "y\n")
+        indexBase()
+        assertEquals(emptyList<FileMentions.Mention>(), FileMentions.find(text, root, "README.md", project))
+        assertEquals(stack.toRealPath(), FileMentions.find(text, root, "runtime/controller/lib/app.ts", project).single().file)
+    }
+
+    /** Makes [base] project content and brings the VFS (and so the file index) up to date with the disk. */
+    private fun indexBase() {
+        val dir = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(base)!!
+        VfsUtil.markDirtyAndRefresh(false, true, true, dir)
+        if (ModuleRootManager.getInstance(module).contentRoots.none { it == dir }) PsiTestUtil.addContentRoot(module, dir)
+        IndexingTestUtil.waitUntilIndexesAreReady(project)
+    }
+
+    /** Plugin unload with a diff window open: nothing of the plugin may stay attached to its editors. */
+    fun testUnloadReleasesDiffEditors() {
+        val scope = project.service<ReviewProjectScope>()
+        val before = scope.ownedCount
+        withViewer(source, "line1\nold2\nline3\n") { viewer ->
+            listOf(viewer.editor1, viewer.editor2).forEach {
+                assertNotNull(it.getUserData(EditorCommentPresenter.PRESENTER))
+                assertNotNull(it.getUserData(REVIEW_TARGET))
+            }
+            assertEquals(before + 2, scope.ownedCount)
+            scope.releaseAll()
+            listOf(viewer.editor1, viewer.editor2).forEach {
+                assertNull(it.getUserData(EditorCommentPresenter.PRESENTER))
+                assertNull(it.getUserData(REVIEW_TARGET))
+            }
+            assertEquals(0, scope.ownedCount)
+        }
+        // Closing a diff window normally also lets go of its presenters.
+        withViewer(source, "line1\nold2\nline3\n") { assertEquals(2, scope.ownedCount) }
+        assertEquals(0, scope.ownedCount)
     }
 
     fun testCommentLocator() {

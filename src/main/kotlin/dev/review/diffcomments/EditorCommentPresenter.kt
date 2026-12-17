@@ -52,7 +52,8 @@ class EditorCommentPresenter(
     private var relayoutQueued = false
 
     init {
-        Disposer.register(parent, this)
+        // Owned by the plugin's project scope too, so a diff window left open can't keep the plugin loaded.
+        project.service<ReviewProjectScope>().own(parent, this)
         editor.putUserData(PRESENTER, this)
         store.addListener(this) { refresh() }
         // Re-place threads after the text changes (typing, undo, or a reload after the file changed on disk).
@@ -213,6 +214,7 @@ class EditorCommentPresenter(
 
     override fun dispose() {
         if (editor.getUserData(PRESENTER) === this) editor.putUserData(PRESENTER, null)
+        if (editor.getUserData(REVIEW_TARGET) === target) editor.putUserData(REVIEW_TARGET, null)
         disposeCards()
         if (!editor.isDisposed) {
             highlighters.forEach { editor.markupModel.removeHighlighter(it) }

@@ -28,6 +28,7 @@ MCP tools are reachable only by clients you connect to the IDE's MCP server.</p>
     <extensions defaultExtensionNs="com.intellij">
         <diff.DiffExtension implementation="dev.review.diffcomments.ReviewDiffExtension"/>
         <editorFactoryListener implementation="dev.review.diffcomments.FileEditorComments"/>
+        <postStartupActivity implementation="dev.review.diffcomments.AttachOpenEditors"/>
         <toolWindow id="Review Comments" anchor="left" secondary="false"
                     icon="AllIcons.General.Balloon"
                     factoryClass="dev.review.diffcomments.ReviewCommentsToolWindowFactory"/>

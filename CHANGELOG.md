@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.1]
+### Fixed
+- File links written relative to a sub-project (such as `test/util/shared-stack.ts:89-94` for a file under `runtime/controller/`) now work: they are looked up from the commented file's folders, then in IntelliJ's file index, where exactly one file in the worktree must match.
+- Comment views in open diff windows are now released when the plugin unloads, and diff editors no longer keep the plugin's tag. Either could keep the old version in memory and force a restart after an update.
+- After an install or update without a restart, editors that were already open now show their comments too (before, only editors opened afterwards did).
+
 ## [0.7.0]
 ### Added
 - File mentions in comments and replies (`src/Foo.kt:42`, `src/Foo.kt:42-50`, `src/Foo.kt#L42`, `src/Foo.kt`) are links that open the file at that line, in the comment's worktree.

@@ -272,7 +272,7 @@ class CommentThreadCard(
             this.text = text
             alignmentX = JComponent.LEFT_ALIGNMENT
         }
-        val found = FileMentions.find(text, comment.worktree)
+        val found = FileMentions.find(text, comment.worktree, comment.file, project)
         if (found.isNotEmpty()) {
             val linkStyle = SimpleAttributeSet().apply {
                 StyleConstants.setForeground(this, JBUI.CurrentTheme.Link.Foreground.ENABLED)
